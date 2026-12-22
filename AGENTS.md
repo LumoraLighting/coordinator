@@ -1,0 +1,3 @@
+Read README.md. Work on one claimed issue per branch. Inspect history before editing. Include acceptance criteria and affected paths in the issue. Before handover push the feature branch to an authorized remote and record branch, commit, completed work, exact test results, blockers and next action. Never claim a push that failed. Do not merge or mark merged. Only Matias signs off. Test with bash test.sh. Never include credentials in notes.
+
+Use the same workflow for human and AI contributors. Read README.md and CONTRIBUTING.md. Do not start external services, transmit DMX or publish credentials during tests. AI reviewers may recommend changes. Matias gives final approval.

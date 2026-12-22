@@ -1,0 +1,3 @@
+queue.db*
+__pycache__/
+.env
