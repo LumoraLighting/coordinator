@@ -1,0 +1,14 @@
+# Coordinator • 2026-12-23
+Reusable, local, open-source project for automated work distribution to humans and different AI systems. First client is LumoraLighting/lumora. English documentation. No iPad management requirement.
+
+## Resume here
+Main contains 0.1 demo and read-only local dashboard. Review [PR 4](https://github.com/LumoraLighting/coordinator/pull/4) first. Its branch feature/COORD-001-dispatch at e84b135ee9be84fad38cac1aec6ba370bcc29795 contains dispatch.py and test_dispatch.py. Read AGENTS.md, CONTRIBUTING.md and that branch's README. Run bash test.sh. Local demo and five dispatcher tests passed with simulated inputs. No production service has been deployed. Do not treat demo queue.db and dispatch.db as linked.
+
+The dispatcher polls both repositories each minute via authenticated gh. Single trusted host, one SQLite database. Only approved ai-ready issues, optional ai:NAME and urgent labels. Adapters receive JSON via stdin and return a PR URL. No bundled clients. No live model or remote handoff test yet. Do not run a local Claude worker for jobs also routed to Lumora PR 5. Separate the queues before enabling both. Do not run untrusted code under personal credentials.
+
+## Next acceptance tests
+1. [#1](https://github.com/LumoraLighting/coordinator/issues/1) Reconcile immutable issue IDs, assignments and handover comments across restart. Fail closed on sync errors. Verify PR URLs and preserve release notes. Integrate real state into dashboard. Current GitHub path is read-only.
+2. [#2](https://github.com/LumoraLighting/coordinator/issues/2) One dispatcher, authenticated isolated workers on multiple computers. Atomic claims, renewable leases, expiry, cancellation and explicit release. Simulate simultaneous claims, a partition and late worker response. Never let an expired worker overwrite newer work.
+3. [#3](https://github.com/LumoraLighting/coordinator/issues/3) On quota exhaustion push checkpoint and verify access before changing provider. Resume from exact SHA with test results, blockers and next action. Use approved subscriptions, no automatic paid API fallback. Respect project and cost limits. Test with simulated providers first.
+
+Anyone may propose or volunteer. Maintainer controls eligibility. Agents may create scoped subtasks, review each other and take the next eligible job automatically. Matias approves every merge. Use separate contributor identities for PR authors and reviewer. GitHub rejected self approval on Lumora. Never store tokens in issues, logs or files. Future work includes continuous multi-host scheduling, adapter health and shared web dashboard. Keep GitHub authoritative and support manual operation during downtime.
