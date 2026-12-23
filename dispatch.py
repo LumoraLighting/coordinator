@@ -99,7 +99,7 @@ def take(db, worker):
 def finish(db, uid, worker, action, note):
     with db:
         if action == 'release':
-            result = db.execute("DELETE FROM work WHERE id=? AND worker=? AND status IN ('hold','working')",
+            result = db.execute("DELETE FROM work WHERE id=? AND worker=? AND status IN ('hold','working','review')",
                                 (uid,worker))
         else:
             result = db.execute("UPDATE work SET status='review',note=? WHERE id=? AND worker=? AND status='working'",
@@ -120,7 +120,7 @@ def main():
             try:
                 tick(db,workers)
             except (subprocess.SubprocessError,OSError,ValueError,sqlite3.Error) as exc:
-                if args.action != 'watch':
+                if args.action not in ('watch','run'):
                     raise
                 print('Dispatch suspended:',exc,flush=True)
                 time.sleep(60)

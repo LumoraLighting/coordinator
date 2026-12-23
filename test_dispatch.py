@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 import dispatch as d
 from tempfile import TemporaryDirectory
 from concurrent.futures import ThreadPoolExecutor
@@ -61,3 +62,29 @@ class Dispatch(unittest.TestCase):
         command=[sys.executable,'-c','import json,sys; assert json.load(sys.stdin)["id"]==2; print("https://github.com/LumoraLighting/lumora/pull/42")']
         self.assertTrue(d.execute(self.db,'codex',command))
         self.assertEqual(self.db.execute('select status from work where id=2').fetchone()[0],'review')
+
+    def test_rejected_review_can_be_redispatched(self):
+        job=d.take(self.db,'claude')
+        d.finish(self.db,job['id'],'claude','review','PR')
+        self.sync()
+        self.assertIsNone(d.take(self.db,'claude'))
+        with self.assertRaises(ValueError):
+            d.finish(self.db,job['id'],'codex','release','wrong owner')
+        d.finish(self.db,job['id'],'claude','release','PR rejected')
+        self.sync()
+        self.assertEqual(d.take(self.db,'claude')['id'],job['id'])
+
+    def test_run_survives_failed_fetch(self):
+        class Stop(Exception):
+            pass
+        env={'DISPATCH_DB':self.path,'COORD_WORKERS':'codex'}
+        with mock.patch.dict('os.environ',env), \
+             mock.patch('sys.argv',['dispatch.py','run','codex','/bin/sh']), \
+             mock.patch.object(d,'tick',side_effect=[OSError('offline'),None]) as tick, \
+             mock.patch.object(d,'execute',side_effect=Stop) as execute, \
+             mock.patch.object(d.time,'sleep') as sleep, mock.patch('builtins.print'):
+            with self.assertRaises(Stop):
+                d.main()
+        self.assertEqual(tick.call_count,2)
+        sleep.assert_called_once_with(60)
+        execute.assert_called_once()
