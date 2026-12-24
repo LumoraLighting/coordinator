@@ -87,6 +87,8 @@ class Fake(drive.GitHub):
 class DriveTest(unittest.TestCase):
     def setUp(self):
         self.hub = Fake()
+        self.addCleanup(setattr, drive, 'FIRST_STEP', drive.FIRST_STEP)
+        drive.FIRST_STEP = 2
 
     def keys(self, name):
         return [t['key'] for t in drive.decide(self.hub)[name]]
@@ -108,6 +110,13 @@ class DriveTest(unittest.TestCase):
         self.hub.step = self.hub.all[-1]
         self.assertEqual(made['approve_with'], 'approve ' + drive.digest(self.hub.step))
         self.assertEqual(drive.tasks(self.hub.step['body'])[-1]['spec'], 'Model: sonnet\nDo more.')
+
+    def test_a_step_with_only_finished_tasks_can_have_more_to_come(self):
+        self.hub.all[:] = [done(1, 'LUM-001 one')]
+        drive.FIRST_STEP = 1
+        self.assertEqual(drive.decide(self.hub)['step'], 1)
+        self.hub.all.append(done(2, 'STEP-1 — Objects'))
+        self.assertEqual(drive.decide(self.hub)['step'], 2)
 
     def test_bad_plans_are_refused(self):
         self.hub.all.remove(self.hub.step)

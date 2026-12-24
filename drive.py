@@ -16,6 +16,9 @@ REPO = 'LumoraLighting/lumora'
 MAINTAINER = 'tinkaandersen'
 MODELS = ('haiku', 'sonnet')
 PARALLEL = 3
+# Done before the coordinator began. All others are done when their issue is completed:
+# the roadmap names tasks as they are made, so a step can have more to come.
+FIRST_STEP = 4
 BLOCKED = 'needs-maintainer'
 # A change here can change the rules or the checks, so a person merges it.
 PROTECTED = ('.github/', '.claude/', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md',
@@ -160,9 +163,7 @@ def current(hub, issues):
     """The first step that is not done, and its issue."""
     for step in steps(hub.roadmap()):
         issue = named(issues, f'STEP-{step["number"]}')
-        if completed(issue):
-            continue
-        if not issue and step['tasks'] and all(completed(named(issues, k)) for k in step['tasks']):
+        if step['number'] < FIRST_STEP or completed(issue):
             continue
         return step, issue
     return None, None
