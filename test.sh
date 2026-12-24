@@ -17,4 +17,4 @@ q merged Matias LUM-001 PR1
 q next D LUM | grep Working
 python3 -c 'import coord;assert "LUM-002" in coord.board()'
 echo PASS
-python3 -m unittest test_dispatch
+python3 -m unittest test_dispatch test_drive
