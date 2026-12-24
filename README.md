@@ -21,6 +21,11 @@ Use add KEY "Title" [dependency] [priority] with lower numbers first, e.g. pytho
 
 Keep one queue.db on a trusted host. Do not copy it between workers or place it on shared storage. All clients must run commands on that host. The demo invokes no provider. No tokens are needed for the demo.
 
+## Automatic work on Lumora
+drive.py and COORDINATOR.md let a scheduled agent session work through the roadmap of Lumora: it plans a step as small tasks, waits for one approval by the maintainer, lets small models do the tasks and merges what is green. `python3 drive.py next` shows what is to be done and only reads. It needs an authenticated gh. Independent of the demo and of dispatch.py, and it does not use the label ai-ready, so neither dispatch.py nor the workflow in Lumora takes its tasks.
+
+The approval is checked by drive.py, not by GitHub: an agent with write access could still merge around it. Branch protection only asks for a pull request and green checks.
+
 ## Next milestones
 1. GitHub Issues as durable records with a single authenticated dispatcher. Public volunteers request work via issue comments. Match immutable issue IDs, serialize claims, reconcile after restart and stop dispatch on sync failure. Keep handovers on issues with pushed branch and commit.
 2. Run isolated workers on multiple hosts. Validated subtask creation, renewable leases, stop controls and automatic next task after successful submission. Treat external issues and PRs as untrusted. Never expose secrets to fork builds.
