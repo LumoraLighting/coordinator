@@ -173,6 +173,16 @@ class DriveTest(unittest.TestCase):
         self.hub.step.update(labels=[], state='closed', state_reason='not_planned')
         self.assertIn('Reopen', drive.decide(self.hub)['why'])
 
+    def test_work_that_is_there_waits_for_what_it_depends_on(self):
+        self.hub.approve()
+        self.hub.pull(20, 'LUM-002 First', draft=True)
+        self.hub.pull(21, 'LUM-003 Second')
+        found = drive.decide(self.hub)
+        self.assertEqual([(f['key'], f['draft']) for f in found['finish']], [('LUM-002', True)])
+        self.assertEqual([b['key'] for b in found['build']], ['LUM-004'])
+        self.hub.all.append(done(2, 'LUM-002 First'))
+        self.assertEqual(self.keys('finish'), ['LUM-003'])
+
     def test_a_blocked_task_does_not_hold_up_the_others(self):
         self.hub.approve()
         self.hub.all.append(issue(11, 'LUM-002 First', labels=[dict(name=drive.BLOCKED)]))

@@ -23,7 +23,7 @@ BLOCKED = 'needs-maintainer'
 # The issue with the tasks that Codex builds. The coordinator reviews and merges them.
 CODEX = 546
 # Steps of the roadmap that Codex builds. The coordinator only reviews and merges them.
-CODEX_STEPS = (16,)
+CODEX_STEPS = ()
 # A change here can change the rules or the checks, so a person merges it.
 PROTECTED = ('.github/', '.claude/', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md',
              'CONTRIBUTING.md', 'test.sh')
@@ -301,11 +301,13 @@ def decide(hub):
             stuck.append(task['key'])
             continue
         pull = named(pulls, task['key'])
-        if pull:
+        ready = all(completed(named(issues, k)) for k in task['needs'])
+        if pull and ready:
             finish.append(dict(entry, pull=pull['number'], branch=pull['head']['ref'],
+                               draft=pull['draft'],
                                verified=hub.verified(pull['head']['sha']),
                                **judgement(hub, pull)))
-        elif all(completed(named(issues, k)) for k in task['needs']):
+        elif ready and not pull:
             build.append(entry)
     if not left:
         return dict(action='close', **at)
