@@ -208,5 +208,81 @@ class DriveTest(unittest.TestCase):
         self.assertEqual(self.hub.wrote[1][2]['state_reason'], 'completed')
 
 
+class CodexTest(unittest.TestCase):
+    def setUp(self):
+        self.hub = Fake()
+        self.list = issue(drive.CODEX, 'Step 15: pixels', '### P1 Finish\nDo this.\n\n'
+                          '### P10 Cells\nDo that.\n' + drive.FOOTER)
+        self.hub.all.append(self.list)
+        self.said = []
+        self.hub.comments = lambda number: self.said if number == drive.CODEX else []
+        self.add(30, 'Step 15: P1 Finish')
+
+    def add(self, number, title, ref='codex/a', **more):
+        self.hub.pull(number, title, labels=[], **more)
+        self.hub.open[-1]['head']['ref'] = ref
+
+    def approve(self, **more):
+        self.said.append(dict(dict(user=dict(login=drive.MAINTAINER), created_at='t', updated_at='t',
+                                   performed_via_github_app=None,
+                                   body='approve ' + drive.digest(self.list)), **more))
+
+    def refused(self, text, number=30, sha='sha'):
+        with self.assertRaisesRegex(drive.Refused, text):
+            drive.merge_codex(self.hub, number, sha)
+        self.assertEqual(self.hub.wrote, [])
+
+    def test_lists_what_can_be_reviewed(self):
+        self.assertIn('not approved', drive.codex(self.hub)['codex'][0]['not_ready'])
+        self.approve()
+        self.add(31, 'Step 15: P10 Cells', draft=True)
+        self.add(32, 'Step 15: no task')
+        self.add(33, 'Step 15: P1 Finish', ref='claude/a')
+        self.add(34, 'Step 15: P1 Finish', user=dict(login='x'))
+        found = drive.codex(self.hub)['codex']
+        self.assertEqual([f['pull'] for f in found], [30, 31, 32])
+        self.assertEqual((found[0]['spec'], found[0]['verified']), ('P1 Finish\nDo this.', True))
+        self.assertIn('draft', found[1]['not_ready'])
+        self.assertIn('title', found[2]['not_ready'])
+        self.assertEqual(self.hub.wrote, [])
+
+    def test_merges_only_what_was_reviewed_and_approved(self):
+        self.refused('not approved')
+        self.approve(performed_via_github_app=dict(slug='codex'))
+        self.refused('not approved')
+        self.approve()
+        self.refused('What was reviewed', sha='old')
+        self.assertEqual(drive.merge_codex(self.hub, 30, 'sha'), dict(merged=30, commit='new'))
+        self.assertEqual(self.hub.wrote,
+                         [('PUT', 'pulls/30/merge', dict(merge_method='squash', sha='sha'))])
+
+    def test_the_rules_for_merging_hold_for_codex_too(self):
+        self.approve()
+        self.hub.files = ['.github/workflows/test.yml']
+        self.refused('maintainer has to merge')
+        self.hub.files = ['a']
+        self.hub.behind = 1
+        self.refused('up to date')
+        self.hub.behind = 0
+        self.hub.checks['sha'] = False
+        self.refused('not green')
+        self.hub.checks['sha'] = True
+        pull = self.hub.open[0]
+        for field, value, why in (('draft', True, 'Not an open'), ('user', dict(login='x'), 'Not an open'),
+                                  ('labels', [dict(name=drive.BLOCKED)], 'label'),
+                                  ('title', 'Step 15: P2 Other', 'not one task'),
+                                  ('title', 'LUM-002: First', 'title')):
+            was, pull[field] = pull[field], value
+            self.refused(why)
+            pull[field] = was
+        self.list['labels'] = [dict(name=drive.BLOCKED)]
+        self.refused('not open')
+
+    def test_codex_cannot_merge_as_a_task_of_the_step(self):
+        self.approve()
+        with self.assertRaisesRegex(drive.Refused, 'begin with a task'):
+            drive.merge(self.hub, 30)
+
+
 if __name__ == '__main__':
     unittest.main()
