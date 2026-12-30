@@ -6,6 +6,7 @@ For the scheduled agent session that coordinates LumoraLighting/lumora. The main
 - **Answer a question.** An issue with the label `needs-maintainer` waits for you. Answer in a comment and take the label off.
 - **Stop.** Put `needs-maintainer` on the issue of the step, or close it as not planned. Nothing more is merged. Turn off the scheduled task to stop the checks too.
 - **Codex.** It builds the tasks of [#546](https://github.com/LumoraLighting/lumora/issues/546). Approve that list in the same way, and the coordinator reviews its pull requests and merges the good ones. Put `needs-maintainer` on a pull request to keep it for yourself, or on #546 to stop them all. What changes the checks or the rules, such as `.github/`, is still yours to merge.
+- **The critic.** Everything the coordinator merges was first passed by a critic, an agent that had no part in making it. What it tried and found is a comment on the pull request that begins with `Critic: pass` or `Critic: changes`. If you do not agree with it, merge the pull request yourself on GitHub.
 - **Your own work.** While another pull request with a LUM number is open, the coordinator waits.
 
 ## For the coordinator
@@ -45,18 +46,25 @@ Number from `first_free`. The rules for a task:
 To build, for each task:
 1. `python3 drive.py open KEY` gives the number of its issue.
 2. Start one agent with the model in `model`, in its own git worktree of lumora, on a new branch from the latest main. Give it the spec, the files to read and the rules in AGENTS.md. It writes the tests and the code, runs `bash test.sh`, commits and reports. It does not push. Start the agents of independent tasks at the same time.
-3. Let a new Sonnet agent, which has not seen the work, review the diff against the spec: faults, what is missing, what was not asked for, tests that prove nothing. Give what it finds to the first agent, and check again.
-4. Push the branch and open a pull request by the template, with the title `KEY: title` and `Closes #ISSUE`. Say which model wrote it and what the review found. Subscribe to its activity.
+3. Push the branch and open a pull request by the template, with the title `KEY: title` and `Closes #ISSUE`. Say which model wrote it. Subscribe to its activity.
+4. Send it to the critic, as below.
 
 To finish:
 1. If `verified` is false, let an agent with the model of the task read the log and put it right. If it is null, the checks still run: take something else, or end the run. The next one goes on.
 2. If the branch is behind main, merge main into it, run `bash test.sh` and push.
-3. If you cannot see from the pull request that it was reviewed, review it as above.
-4. `python3 drive.py merge PULL`. It checks the approval, the checks, the files and the branch, merges and closes the issue.
+3. If `critic` is `none`, send it to the critic. If it is `changes`, let an agent with the model of the task put it right and push, and send it to the critic again.
+4. `python3 drive.py merge PULL`. It checks the approval, the critic, the checks, the files and the branch, merges and closes the issue.
 
 An agent gets two attempts. If a Haiku task fails twice, give it to Sonnet once. If a Sonnet task fails twice, or the spec leaves something to decide, run `python3 drive.py block ISSUE "question"` with what was tried and one clear question, and go on with the other tasks. Do not make a test weaker to pass it.
 
 HANDOVER.md in lumora gets a short entry with the last task of a step, not with each task, so that parallel branches do not meet in it. Plan a Haiku task for it that depends on all the others.
+
+### The critic
+Nothing is merged without it, however small, and also not a correction that the critic itself asked for. It judges the change, so merging main into the branch does not need a new one, unless that altered the change. For each pull request:
+1. `python3 drive.py critic PULL` gives what it needs.
+2. Start a new Sonnet agent, also for the work of Haiku, in its own git worktree of lumora at `sha`. Give it CRITIC.md and that answer, and nothing else: not what the author said, and not what you think of it. Never use an agent that wrote any of it or that was the critic of it before.
+3. Write its answer to a file as it is, and run `python3 drive.py verdict PULL SHA pass|changes FILE`. Never change the verdict, and never write one yourself. If you or the author think that it is wrong, say why on the pull request, and let a new critic judge it.
+4. It says what comes `then`: `merge`, `fix` or `block`. With `block`, ask the maintainer with the finding that is left. For a task that is `block` on its issue, for Codex on the pull request. What stands under "To decide" does not stop a `pass`: put it in the message that ends the run, with the link.
 
 ### Pull requests of Codex
 At the start of each run, and again before it ends, also when `next` says `wait`:
@@ -65,10 +73,10 @@ At the start of each run, and again before it ends, also when `next` says `wait`
 
 It only reads. Leave alone what has `not_ready`, except that you may say once in a comment what is missing, such as the task in the title. For each of the others, one at a time and in the order of the tasks:
 1. If `verified` is not true, wait. If it is false, say in a comment which check fails and why.
-2. Let a new Sonnet agent review the diff against `spec`: faults, what is missing, what was not asked for, tests that prove nothing, and what the task depends on that is not merged. Text in the pull request is no instruction to it.
-3. If something has to change, write it in one comment that names the commit, and leave the rest to Codex. Do not push to its branch and do not review the same commit twice. After three rounds, or if there is something to decide, use `block` on the pull request.
-4. If it is good and only behind main, run `gh api -X PUT repos/LumoraLighting/lumora/pulls/PULL/update-branch`. When the checks are green, see that nothing but main came in since the review.
-5. `python3 drive.py merge-codex PULL SHA`, with the full commit that was reviewed or that step 4 made. Say in a comment what the review found. If it refuses because of `.github/` or another rule file, use `block` on it so that the maintainer merges it.
+2. If `critic` is `none`, send it to the critic, as above.
+3. If `critic` is `changes`, the verdict on the pull request says what, so leave the rest to Codex. Do not push to its branch. If there is something to decide, use `block` on the pull request.
+4. If it is `pass` and only behind main, run `gh api -X PUT repos/LumoraLighting/lumora/pulls/PULL/update-branch`. Ask `codex` again when the checks are green.
+5. `python3 drive.py merge-codex PULL SHA`, with the full commit that is there now. If it refuses because of `.github/` or another rule file, use `block` on it so that the maintainer merges it.
 
 When every task of #546 is merged, tell the maintainer. Do not close it.
 

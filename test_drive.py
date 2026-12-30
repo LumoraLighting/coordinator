@@ -3,6 +3,7 @@ import unittest
 
 import drive
 
+SHA = 'a' * 40
 ROADMAP = """# Roadmap
 ## Five rules
 1. **Everything is an object.** Text.
@@ -49,27 +50,36 @@ class Fake(drive.GitHub):
         self.all = [done(1, 'LUM-001 one'), self.step]
         self.open, self.said, self.checks, self.wrote = [], [], {'main': True}, []
         self.files, self.behind = ['engine/src/lib.rs'], 0
+        self.patch, self.judged = '@@ -1,2 +1,3 @@ fn a()\n+x', {}
 
     def approve(self, **more):
         self.said.append(dict(dict(user=dict(login=drive.MAINTAINER), created_at='t', updated_at='t',
                                    performed_via_github_app=None,
                                    body='approve ' + drive.digest(self.step)), **more))
 
+    def judge(self, number, word='pass', app='claude', **more):
+        """As `verdict` leaves it on GitHub."""
+        app = app and dict(slug=app)
+        body = f'Critic: {word} {SHA} {drive.shape(self.pages("files"))}\n\nTried it.'
+        self.judged.setdefault(number, []).append(dict(dict(
+            user=dict(login=drive.MAINTAINER), created_at='t', updated_at='t',
+            performed_via_github_app=app, body=body), **more))
+
     def pull(self, number, title, **more):
-        self.checks['sha'] = True
+        self.checks[SHA] = True
         self.open.append(dict(dict(
             number=number, title=title, state='open', draft=False, user=dict(login=drive.MAINTAINER),
             base=dict(ref='main'), changed_files=len(self.files),
-            head=dict(ref='b', sha='sha', repo=dict(full_name=drive.REPO))), **more))
+            head=dict(ref='b', sha=SHA, repo=dict(full_name=drive.REPO))), **more))
 
     def roadmap(self): return ROADMAP
     def issues(self): return copy.deepcopy(self.all)
     def pulls(self): return copy.deepcopy(self.open)
-    def comments(self, number): return self.said if number == 10 else []
+    def comments(self, number): return self.said if number == 10 else self.judged.get(number, [])
     def verified(self, ref): return self.checks.get(ref)
 
     def pages(self, path, field=None):
-        return [dict(filename=f) for f in self.files]
+        return [dict(filename=f, status='modified', patch=self.patch, sha='blob') for f in self.files]
 
     def call(self, path, method='GET', data=None):
         if method != 'GET':
@@ -188,24 +198,99 @@ class DriveTest(unittest.TestCase):
         self.hub.pull(13, 'LUM-002: First')
         self.refused('not approved', drive.merge, 13)
         self.hub.approve()
+        self.refused('critic has not passed', drive.merge, 13)
+        self.hub.judge(13)
         self.hub.behind = 1
         self.refused('up to date', drive.merge, 13)
         self.hub.behind = 0
         for state in (None, False):
-            self.hub.checks['sha'] = state
+            self.hub.checks[SHA] = state
             self.refused('not green', drive.merge, 13)
-        self.hub.checks['sha'] = True
+        self.hub.checks[SHA] = True
         self.hub.files = ['.github/workflows/test.yml']
+        self.hub.judge(13)
         self.refused('maintainer has to merge', drive.merge, 13)
         self.hub.files = ['a', 'b']
         self.refused('every file', drive.merge, 13)
         self.hub.files = ['a']
+        self.hub.judge(13)
         self.hub.open[0]['head']['repo'] = dict(full_name='x/lumora')
         self.refused('Not an open', drive.merge, 13)
         self.hub.open[0]['head']['repo'] = dict(full_name=drive.REPO)
         self.assertEqual(drive.merge(self.hub, 13), dict(merged=13, commit='new'))
-        self.assertEqual(self.hub.wrote[0], ('PUT', 'pulls/13/merge', dict(merge_method='squash', sha='sha')))
+        self.assertEqual(self.hub.wrote[0], ('PUT', 'pulls/13/merge', dict(merge_method='squash', sha=SHA)))
         self.assertEqual(self.hub.wrote[1][2]['state_reason'], 'completed')
+
+
+class CriticTest(unittest.TestCase):
+    refused, setUp = DriveTest.refused, DriveTest.setUp
+
+    def ready(self):
+        self.hub.approve()
+        self.hub.all.append(issue(11, 'LUM-002 First'))
+        self.hub.pull(13, 'LUM-002: First')
+
+    def state(self):
+        entry = drive.decide(self.hub)['finish'][0]
+        return entry['critic'], entry['rounds']
+
+    def test_only_a_pass_of_the_change_as_it_is_counts(self):
+        self.ready()
+        self.assertEqual(self.state(), ('none', 0))
+        self.hub.judge(13)
+        self.assertEqual(self.state(), ('pass', 0))
+        # Main came in: other lines above it, and another commit.
+        self.hub.patch = '@@ -9,2 +9,3 @@ fn b()\n+x'
+        self.assertEqual(self.state(), ('pass', 0))
+        for name, value in (('patch', '@@ -9,2 +9,3 @@ fn b()\n+y'), ('patch', None),
+                            ('files', ['engine/src/lib.rs', 'b'])):
+            was = getattr(self.hub, name)
+            setattr(self.hub, name, value)
+            self.hub.open[0]['changed_files'] = len(self.hub.files)
+            self.assertEqual(self.state(), ('none', 0), value)
+            self.refused('as it is now', drive.merge, 13)
+            setattr(self.hub, name, was)
+
+    def test_the_last_word_counts(self):
+        self.ready()
+        self.hub.judge(13)
+        self.hub.judge(13, 'changes')
+        self.assertEqual(self.state(), ('changes', 1))
+        self.refused('asked for changes', drive.merge, 13)
+        self.hub.judge(13)
+        self.assertEqual(self.state(), ('pass', 1))
+
+    def test_who_can_be_the_critic(self):
+        self.ready()
+        for more in (dict(app='chatgpt-codex-connector'), dict(user=dict(login='x')),
+                     dict(updated_at='later'), dict(body='It is a pass')):
+            self.hub.judge(13, **more)
+            self.assertEqual(self.state(), ('none', 0), more)
+        self.hub.judge(13, app=None)  # the maintainer in person
+        self.assertEqual(self.state(), ('pass', 0))
+
+    def test_a_verdict_is_kept_as_it_is_read(self):
+        self.ready()
+        for args, why in (((13, 'b' * 40, 'pass', 'x'), 'not what is there'),
+                          ((13, SHA, 'pass', ' \n'), 'Say what')):
+            self.refused(why, drive.verdict, *args)
+        for rounds, then in ((1, 'fix'), (2, 'fix'), (3, 'block')):
+            what = drive.verdict(self.hub, 13, SHA, 'changes', 'It breaks.')
+            self.assertEqual((what['rounds'], what['then']), (rounds, then))
+            path, data = self.hub.wrote[-1][1:]
+            self.assertEqual(path, 'issues/13/comments')
+            self.hub.judge(13, body=data['body'])
+            self.assertEqual(self.state(), ('changes', rounds))
+        self.assertEqual(drive.verdict(self.hub, 13, SHA, 'pass', 'Good.')['then'], 'merge')
+
+    def test_what_the_critic_is_given(self):
+        self.ready()
+        self.hub.judge(13, 'changes')
+        what = drive.critic(self.hub, 13)
+        self.assertEqual((what['sha'], what['files'], what['spec']),
+                         (SHA, ['engine/src/lib.rs'], 'Model: haiku\nDo this.'))
+        self.assertIn('Tried it.', what['earlier'][0])
+        self.assertEqual(self.hub.wrote, [])
 
 
 class CodexTest(unittest.TestCase):
@@ -215,7 +300,8 @@ class CodexTest(unittest.TestCase):
                           '### P10 Cells\nDo that.\n' + drive.FOOTER)
         self.hub.all.append(self.list)
         self.said = []
-        self.hub.comments = lambda number: self.said if number == drive.CODEX else []
+        self.hub.comments = lambda number: (self.said if number == drive.CODEX
+                                            else self.hub.judged.get(number, []))
         self.add(30, 'Step 15: P1 Finish')
 
     def add(self, number, title, ref='codex/a', **more):
@@ -227,7 +313,7 @@ class CodexTest(unittest.TestCase):
                                    performed_via_github_app=None,
                                    body='approve ' + drive.digest(self.list)), **more))
 
-    def refused(self, text, number=30, sha='sha'):
+    def refused(self, text, number=30, sha=SHA):
         with self.assertRaisesRegex(drive.Refused, text):
             drive.merge_codex(self.hub, number, sha)
         self.assertEqual(self.hub.wrote, [])
@@ -239,8 +325,10 @@ class CodexTest(unittest.TestCase):
         self.add(32, 'Step 15: no task')
         self.add(33, 'Step 15: P1 Finish', ref='claude/a')
         self.add(34, 'Step 15: P1 Finish', user=dict(login='x'))
+        self.add(35, 'Step 15: P1 Finish', base=dict(ref='codex/b'))
         found = drive.codex(self.hub)['codex']
-        self.assertEqual([f['pull'] for f in found], [30, 31, 32])
+        self.assertEqual([f['pull'] for f in found], [30, 31, 32, 35])
+        self.assertIn('codex/b', found[3]['not_ready'])
         self.assertEqual((found[0]['spec'], found[0]['verified']), ('P1 Finish\nDo this.', True))
         self.assertIn('draft', found[1]['not_ready'])
         self.assertIn('title', found[2]['not_ready'])
@@ -252,21 +340,28 @@ class CodexTest(unittest.TestCase):
         self.refused('not approved')
         self.approve()
         self.refused('What was reviewed', sha='old')
-        self.assertEqual(drive.merge_codex(self.hub, 30, 'sha'), dict(merged=30, commit='new'))
+        self.refused('critic has not passed')
+        self.hub.judge(30, app='chatgpt-codex-connector')
+        self.refused('critic has not passed')
+        self.hub.judge(30)
+        self.assertEqual(drive.codex(self.hub)['codex'][0]['critic'], 'pass')
+        self.assertEqual(drive.critic(self.hub, 30)['spec'], 'P1 Finish\nDo this.')
+        self.assertEqual(drive.merge_codex(self.hub, 30, SHA), dict(merged=30, commit='new'))
         self.assertEqual(self.hub.wrote,
-                         [('PUT', 'pulls/30/merge', dict(merge_method='squash', sha='sha'))])
+                         [('PUT', 'pulls/30/merge', dict(merge_method='squash', sha=SHA))])
 
     def test_the_rules_for_merging_hold_for_codex_too(self):
         self.approve()
         self.hub.files = ['.github/workflows/test.yml']
         self.refused('maintainer has to merge')
         self.hub.files = ['a']
+        self.hub.judge(30)
         self.hub.behind = 1
         self.refused('up to date')
         self.hub.behind = 0
-        self.hub.checks['sha'] = False
+        self.hub.checks[SHA] = False
         self.refused('not green')
-        self.hub.checks['sha'] = True
+        self.hub.checks[SHA] = True
         pull = self.hub.open[0]
         for field, value, why in (('draft', True, 'Not an open'), ('user', dict(login='x'), 'Not an open'),
                                   ('labels', [dict(name=drive.BLOCKED)], 'label'),
