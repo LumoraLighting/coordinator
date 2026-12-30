@@ -22,6 +22,8 @@ FIRST_STEP = 4
 BLOCKED = 'needs-maintainer'
 # The issue with the tasks that Codex builds. The coordinator reviews and merges them.
 CODEX = 546
+# Steps of the roadmap that Codex builds. The coordinator only reviews and merges them.
+CODEX_STEPS = (16,)
 # A change here can change the rules or the checks, so a person merges it.
 PROTECTED = ('.github/', '.claude/', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md',
              'CONTRIBUTING.md', 'test.sh')
@@ -277,8 +279,16 @@ def decide(hub):
     ours = {t['key'] for t in plan}
     for pull in pulls:
         key = re.match(r'LUM-\d+', pull['title'])
-        if key and pull['user']['login'] == MAINTAINER and key[0] not in ours:
+        if (key and pull['user']['login'] == MAINTAINER and key[0] not in ours
+                and not of_codex(pull)):
             return wait(f'#{pull["number"]} is other work that is not finished.', **at)
+
+    if step['number'] in CODEX_STEPS:
+        left = [t['key'] for t in plan if not completed(named(issues, t['key']))]
+        if not left:
+            return dict(action='close', **at)
+        return wait('Codex builds this step. Review its pull requests with: codex',
+                    left=left, **at)
 
     finish, build, stuck, left = [], [], [], 0
     for task in plan:
@@ -349,10 +359,30 @@ def open_task(hub, key):
     return dict(issue=made['number'])
 
 
+def of_codex(pull):
+    return pull['head']['ref'].startswith('codex/')
+
+
+def step_task(hub, pull):
+    """The task of a step that Codex builds, or None if the title names none."""
+    key = re.match(r'(LUM-\d+)(?![\w-])', pull['title'])
+    if not key or not of_codex(pull):
+        return None
+    step, task, issue = approved_task(hub, key[1])
+    if int(re.match(r'STEP-(\d+)', step['title'])[1]) not in CODEX_STEPS:
+        raise Refused(f'The coordinator builds #{step["number"]}, not Codex')
+    if issue and (issue['state'] != 'open' or blocked(issue)):
+        raise Refused(f'The issue of {key[1]} is not open')
+    return task
+
+
 def codex_task(hub, pull):
     """The approved text of the task that a pull request of Codex is for."""
+    task = step_task(hub, pull)
+    if task:
+        return task['spec']
     key = re.match(r'Step 15: (P\d+) \S', pull['title'])
-    if not key or not pull['head']['ref'].startswith('codex/'):
+    if not key or not of_codex(pull):
         raise Refused('Not a pull request of Codex with its task in the title')
     issue = hub.call(f'issues/{CODEX}')
     if issue['user']['login'] != MAINTAINER or issue['state'] != 'open' or blocked(issue):
@@ -372,7 +402,7 @@ def codex(hub):
     """The pull requests of Codex that are ready for a review."""
     found = []
     for pull in hub.pulls():
-        if pull['user']['login'] != MAINTAINER or not pull['head']['ref'].startswith('codex/'):
+        if pull['user']['login'] != MAINTAINER or not of_codex(pull):
             continue
         entry = dict(pull=pull['number'], title=pull['title'], sha=pull['head']['sha'])
         if pull['draft']:
@@ -398,7 +428,13 @@ def merge_codex(hub, number, reviewed):
         raise Refused(f'It has the label {BLOCKED}')
     if reviewed != pull['head']['sha']:
         raise Refused('What was reviewed is not what is there now')
-    return dict(merged=number, commit=land(hub, pull))
+    task = step_task(hub, pull)
+    commit = land(hub, pull)
+    if task:
+        # The tasks that depend on it go by its issue.
+        made = open_task(hub, task['key'])['issue']
+        hub.call(f'issues/{made}', 'PATCH', dict(state='closed', state_reason='completed'))
+    return dict(merged=number, commit=commit)
 
 
 def merge(hub, number):

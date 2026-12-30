@@ -366,12 +366,69 @@ class CodexTest(unittest.TestCase):
         for field, value, why in (('draft', True, 'Not an open'), ('user', dict(login='x'), 'Not an open'),
                                   ('labels', [dict(name=drive.BLOCKED)], 'label'),
                                   ('title', 'Step 15: P2 Other', 'not one task'),
-                                  ('title', 'LUM-002: First', 'title')):
+                                  ('title', 'LUM-002: First', 'No step is open')):
             was, pull[field] = pull[field], value
             self.refused(why)
             pull[field] = was
         self.list['labels'] = [dict(name=drive.BLOCKED)]
         self.refused('not open')
+
+    def step(self):
+        """Codex builds step 2, and its list is approved."""
+        self.addCleanup(setattr, drive, 'FIRST_STEP', drive.FIRST_STEP)
+        self.addCleanup(setattr, drive, 'CODEX_STEPS', drive.CODEX_STEPS)
+        drive.FIRST_STEP, drive.CODEX_STEPS = 2, (2,)
+        self.hub.approve()
+        self.hub.comments = lambda number: (self.hub.said if number == 10
+                                            else self.hub.judged.get(number, []))
+        self.hub.open.clear()
+        self.add(40, 'LUM-002 First')
+
+    def test_a_step_of_codex_is_not_built_by_the_coordinator(self):
+        self.step()
+        found = drive.decide(self.hub)
+        self.assertEqual((found['action'], found['left']), ('wait', ['LUM-002', 'LUM-003', 'LUM-004']))
+        self.hub.all += [done(n, f'LUM-00{n} x') for n in (2, 3, 4)]
+        self.assertEqual(drive.decide(self.hub)['action'], 'close')
+
+    def test_a_task_of_a_step_is_reviewed_and_merged_for_codex(self):
+        self.step()
+        self.add(41, 'LUM-003 Second')
+        self.add(42, 'LUM-009 Other')
+        found = drive.codex(self.hub)['codex']
+        self.assertIn('Do this.', found[0]['spec'])
+        self.assertIn('depends on work', found[1]['not_ready'])
+        self.assertIn('not in step', found[2]['not_ready'])
+        self.refused('critic has not passed', 40)
+        self.hub.judge(40)
+        drive.merge_codex(self.hub, 40, SHA)
+        self.assertEqual([w[:2] for w in self.hub.wrote], [
+            ('PUT', 'pulls/40/merge'), ('POST', 'issues'), ('PATCH', 'issues/99')])
+        self.assertEqual(self.hub.wrote[-1][2], dict(state='closed', state_reason='completed'))
+
+    def test_a_step_of_codex_needs_the_approval_and_can_be_stopped(self):
+        self.step()
+        self.hub.judge(40)
+        self.hub.step['labels'] = [dict(name=drive.BLOCKED)]
+        self.refused('No step is open', 40)
+        self.hub.step['labels'] = []
+        self.hub.said.clear()
+        self.refused('not approved', 40)
+
+    def test_a_step_of_the_coordinator_is_not_for_codex(self):
+        self.step()
+        self.hub.judge(40)
+        drive.CODEX_STEPS = (3,)
+        self.refused('coordinator builds', 40)
+
+    def test_early_work_of_codex_does_not_stop_the_step_before(self):
+        self.step()
+        drive.CODEX_STEPS = (3,)
+        self.hub.open.clear()
+        self.add(43, 'LUM-020 Later')
+        self.assertEqual(drive.decide(self.hub)['action'], 'work')
+        self.add(44, 'LUM-020 Later', ref='claude/a')
+        self.assertIn('#44', drive.decide(self.hub)['why'])
 
     def test_codex_cannot_merge_as_a_task_of_the_step(self):
         self.approve()
