@@ -22,8 +22,9 @@ FIRST_STEP = 4
 BLOCKED = 'needs-maintainer'
 # The issue with the tasks that Codex builds. The coordinator reviews and merges them.
 CODEX = 546
-# Steps of the roadmap that Codex builds. The coordinator only reviews and merges them.
-CODEX_STEPS = ()
+# Steps of the roadmap that Codex builds, also beside an earlier step of the
+# coordinator, which only reviews and merges them.
+CODEX_STEPS = (19,)
 # A change here can change the rules or the checks, so a person merges it.
 PROTECTED = ('.github/', '.claude/', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md',
              'CONTRIBUTING.md', 'test.sh')
@@ -193,7 +194,9 @@ def critic(hub, number):
     """All that the critic needs to know about a pull request."""
     pull = hub.call(f'pulls/{number}')
     key = re.match(r'LUM-\d+(?![\w-])', pull['title'])
-    spec = approved_task(hub, key[0])[1]['spec'] if key else codex_task(hub, pull)
+    # Codex began pull requests in steps of the coordinator too.
+    codexs = not key or of_codex(pull) and codex_step(hub.issues(), key[0])
+    spec = codex_task(hub, pull) if codexs else approved_task(hub, key[0])[1]['spec']
     files = changed_files(hub, pull)
     found = judged(hub, pull, files)
     return dict(pull=number, title=pull['title'], branch=pull['head']['ref'],
@@ -319,7 +322,10 @@ def decide(hub):
 
 def approved_task(hub, key):
     issues = hub.issues()
-    _, step = current(hub, issues)
+    return task_in(hub, issues, current(hub, issues)[1], key)
+
+
+def task_in(hub, issues, step, key):
     if not step or step['state'] != 'open' or blocked(step):
         raise Refused('No step is open')
     task = next((t for t in tasks(step['body'] or '') if t['key'] == key), None)
@@ -353,7 +359,10 @@ def propose(hub, number, body):
 
 
 def open_task(hub, key):
-    step, task, issue = approved_task(hub, key)
+    return open_issue(hub, *approved_task(hub, key))
+
+
+def open_issue(hub, step, task, issue):
     if issue:
         return dict(issue=issue['number'])
     made = hub.call('issues', 'POST', dict(
@@ -365,24 +374,33 @@ def of_codex(pull):
     return pull['head']['ref'].startswith('codex/')
 
 
+def codex_step(issues, key):
+    """The issue of the step that Codex builds with this task in it."""
+    steps = [named(issues, f'STEP-{n}') for n in CODEX_STEPS]
+    return next((s for s in steps if s and re.search(
+        rf'^### {key}(?!\S)', (s['body'] or '').replace('\r', ''), flags=re.M)), None)
+
+
 def step_task(hub, pull):
-    """The task of a step that Codex builds, or None if the title names none."""
+    """The step, task and issue of what Codex builds, or None if the title names none."""
     key = re.match(r'(LUM-\d+)(?![\w-])', pull['title'])
     if not key or not of_codex(pull):
         return None
-    step, task, issue = approved_task(hub, key[1])
-    if int(re.match(r'STEP-(\d+)', step['title'])[1]) not in CODEX_STEPS:
-        raise Refused(f'The coordinator builds #{step["number"]}, not Codex')
+    issues = hub.issues()
+    step = codex_step(issues, key[1])
+    if not step:
+        raise Refused(f'{key[1]} is not in a step that Codex builds')
+    step, task, issue = task_in(hub, issues, step, key[1])
     if issue and (issue['state'] != 'open' or blocked(issue)):
         raise Refused(f'The issue of {key[1]} is not open')
-    return task
+    return step, task, issue
 
 
 def codex_task(hub, pull):
     """The approved text of the task that a pull request of Codex is for."""
-    task = step_task(hub, pull)
-    if task:
-        return task['spec']
+    found = step_task(hub, pull)
+    if found:
+        return found[1]['spec']
     key = re.match(r'Step 15: (P\d+) \S', pull['title'])
     if not key or not of_codex(pull):
         raise Refused('Not a pull request of Codex with its task in the title')
@@ -430,11 +448,11 @@ def merge_codex(hub, number, reviewed):
         raise Refused(f'It has the label {BLOCKED}')
     if reviewed != pull['head']['sha']:
         raise Refused('What was reviewed is not what is there now')
-    task = step_task(hub, pull)
+    found = step_task(hub, pull)
     commit = land(hub, pull)
-    if task:
+    if found:
         # The tasks that depend on it go by its issue.
-        made = open_task(hub, task['key'])['issue']
+        made = open_issue(hub, *found)['issue']
         hub.call(f'issues/{made}', 'PATCH', dict(state='closed', state_reason='completed'))
     return dict(merged=number, commit=commit)
 

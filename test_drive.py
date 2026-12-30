@@ -376,7 +376,7 @@ class CodexTest(unittest.TestCase):
         for field, value, why in (('draft', True, 'Not an open'), ('user', dict(login='x'), 'Not an open'),
                                   ('labels', [dict(name=drive.BLOCKED)], 'label'),
                                   ('title', 'Step 15: P2 Other', 'not one task'),
-                                  ('title', 'LUM-002: First', 'No step is open')):
+                                  ('title', 'LUM-002: First', 'not in a step that Codex')):
             was, pull[field] = pull[field], value
             self.refused(why)
             pull[field] = was
@@ -408,7 +408,7 @@ class CodexTest(unittest.TestCase):
         found = drive.codex(self.hub)['codex']
         self.assertIn('Do this.', found[0]['spec'])
         self.assertIn('depends on work', found[1]['not_ready'])
-        self.assertIn('not in step', found[2]['not_ready'])
+        self.assertIn('not in a step', found[2]['not_ready'])
         self.refused('critic has not passed', 40)
         self.hub.judge(40)
         drive.merge_codex(self.hub, 40, SHA)
@@ -429,7 +429,42 @@ class CodexTest(unittest.TestCase):
         self.step()
         self.hub.judge(40)
         drive.CODEX_STEPS = (3,)
-        self.refused('coordinator builds', 40)
+        self.refused('not in a step that Codex builds', 40)
+
+    def test_codex_builds_a_later_step_beside_the_coordinator(self):
+        self.step()
+        drive.CODEX_STEPS = (3,)
+        later = issue(50, 'STEP-3 — Space', '### LUM-020 Later\nModel: sonnet\nDo it.\n\n'
+                      '### LUM-021 Last\nModel: sonnet\nDepends on LUM-020\nDo more.\n')
+        self.hub.all.append(later)
+        said = []
+        was = self.hub.comments
+        self.hub.comments = lambda number: said if number == 50 else was(number)
+        self.hub.open.clear()
+        self.add(45, 'LUM-020 Later')
+        self.add(46, 'LUM-021 Last')
+        self.add(47, 'LUM-020 Later', ref='claude/a')
+        self.refused('not approved', 45)
+        said.append(dict(user=dict(login=drive.MAINTAINER), created_at='t', updated_at='t',
+                         performed_via_github_app=None, body='approve ' + drive.digest(later)))
+        self.assertEqual(drive.critic(self.hub, 45)['spec'], 'Model: sonnet\nDo it.')
+        self.refused('critic has not passed', 45)
+        self.hub.judge(45)
+        self.hub.judge(46)
+        self.refused('depends on work', 46)
+        self.refused('Not a pull request of Codex', 47)
+        later['labels'] = [dict(name=drive.BLOCKED)]
+        self.refused('No step is open', 45)
+        later['labels'] = []
+        drive.merge_codex(self.hub, 45, SHA)
+        self.assertEqual([w[:2] for w in self.hub.wrote], [
+            ('PUT', 'pulls/45/merge'), ('POST', 'issues'), ('PATCH', 'issues/99')])
+        self.assertIn('Part of #50', self.hub.wrote[1][2]['body'])
+
+    def test_the_critic_reads_what_codex_began_for_the_coordinator(self):
+        self.step()
+        drive.CODEX_STEPS = (3,)
+        self.assertIn('Do this.', drive.critic(self.hub, 40)['spec'])
 
     def test_early_work_of_codex_does_not_stop_the_step_before(self):
         self.step()
