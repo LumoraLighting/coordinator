@@ -5,7 +5,7 @@ For the scheduled agent session that coordinates LumoraLighting/lumora. The main
 - **Approve a step.** Open its issue in Lumora (`STEP-4 — Theatre`), change what you like, and write the line that the coordinator gave you as a comment, such as `approve 1a2b3c4d5e6f`. Write it yourself on github.com. GitHub marks what an agent posts, and such a comment is not counted. If the list changes afterwards, the approval no longer counts and there is a new line.
 - **Answer a question.** An issue with the label `needs-maintainer` waits for you. Answer in a comment and take the label off.
 - **Stop.** Put `needs-maintainer` on the issue of the step, or close it as not planned. Nothing more is merged. Turn off the scheduled task to stop the checks too.
-- **Codex.** It builds the tasks of [#546](https://github.com/LumoraLighting/lumora/issues/546). It also builds the steps in `CODEX_STEPS` of drive.py, now step 16, the new interface. Approve a list in the same way, and the coordinator reviews its pull requests and merges the good ones. Put `needs-maintainer` on a pull request to keep it for yourself, or on #546 or the issue of the step to stop them all. What changes the checks or the rules, such as `.github/`, is still yours to merge.
+- **Codex.** It builds the tasks of [#546](https://github.com/LumoraLighting/lumora/issues/546). It also builds the steps in `CODEX_STEPS` of drive.py, now none: it began step 16, and the coordinator goes on with it (maintainer, 2026-12-30). Approve a list in the same way, and the coordinator reviews its pull requests and merges the good ones. Put `needs-maintainer` on a pull request to keep it for yourself, or on #546 or the issue of the step to stop them all. What changes the checks or the rules, such as `.github/`, is still yours to merge.
 - **The critic.** Everything the coordinator merges was first passed by a critic, an agent that had no part in making it. What it tried and found is a comment on the pull request that begins with `Critic: pass` or `Critic: changes`. If you do not agree with it, merge the pull request yourself on GitHub.
 - **Your own work.** While another pull request with a LUM number is open, the coordinator waits.
 
@@ -66,6 +66,15 @@ Nothing is merged without it, however small, and also not a correction that the 
 3. Write its answer to a file as it is, and run `python3 drive.py verdict PULL SHA pass|changes FILE`. Never change the verdict, and never write one yourself. If you or the author think that it is wrong, say why on the pull request, and let a new critic judge it.
 4. It says what comes `then`: `merge`, `fix` or `block`. With `block`, ask the maintainer with the finding that is left. For a task that is `block` on its issue, for Codex on the pull request. What stands under "To decide" does not stop a `pass`: put it in the message that ends the run, with the link.
 
+### Work that Codex began
+In step 16 Codex left pull requests on `codex/` branches when it ran out of usage. They count as the work of a task like any other: `next` puts one under `finish` when what it depends on is merged. Do not begin such a task again. For each:
+1. `python3 drive.py open KEY`, as there may be no issue yet.
+2. Let an agent with the model of the task merge main into the branch, put right what clashes, check it against `spec`, finish what is missing, run `bash test.sh` and push to that same branch. If someone else has pushed to it since, take that in first.
+3. If `draft` is true, take it out of draft: `gh api -X POST repos/LumoraLighting/lumora/pulls/PULL/ccr/ready_for_review`.
+4. Go on as with every other task. The critic is told nothing about who wrote it.
+
+While Codex is away, also put right what the critic asks for in its open pull requests of #546, on their own branches. Do not begin new tasks of #546.
+
 ### Pull requests of Codex
 Codex builds #546 and the steps in `CODEX_STEPS`. For such a step `next` says `wait` while there are tasks left. Do not build them, open their issues or push to their branches: `merge-codex` makes the issue of the task and closes it. A pull request with `depends on work that is not done` waits for the one before it.
 
@@ -76,7 +85,7 @@ At the start of each run, and again before it ends, also when `next` says `wait`
 It only reads. Leave alone what has `not_ready`, except that you may say once in a comment what is missing, such as the task in the title. For each of the others, one at a time and in the order of the tasks:
 1. If `verified` is not true, wait. If it is false, say in a comment which check fails and why.
 2. If `critic` is `none`, send it to the critic, as above.
-3. If `critic` is `changes`, the verdict on the pull request says what, so leave the rest to Codex. Do not push to its branch. If there is something to decide, use `block` on the pull request.
+3. If `critic` is `changes`, the verdict on the pull request says what, so leave the rest to Codex. Do not push to its branch, unless it is away, as above. If there is something to decide, use `block` on the pull request.
 4. If it is `pass` and only behind main, run `gh api -X PUT repos/LumoraLighting/lumora/pulls/PULL/update-branch`. Ask `codex` again when the checks are green.
 5. `python3 drive.py merge-codex PULL SHA`, with the full commit that is there now. If it refuses because of `.github/` or another rule file, use `block` on it so that the maintainer merges it.
 
