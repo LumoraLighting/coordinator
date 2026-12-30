@@ -20,6 +20,8 @@ PARALLEL = 3
 # the roadmap names tasks as they are made, so a step can have more to come.
 FIRST_STEP = 4
 BLOCKED = 'needs-maintainer'
+# The issue with the tasks that Codex builds. The coordinator reviews and merges them.
+CODEX = 546
 # A change here can change the rules or the checks, so a person merges it.
 PROTECTED = ('.github/', '.claude/', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md',
              'CONTRIBUTING.md', 'test.sh')
@@ -271,6 +273,55 @@ def open_task(hub, key):
     return dict(issue=made['number'])
 
 
+def codex_task(hub, pull):
+    """The approved text of the task that a pull request of Codex is for."""
+    key = re.match(r'Step 15: (P\d+) \S', pull['title'])
+    if not key or not pull['head']['ref'].startswith('codex/'):
+        raise Refused('Not a pull request of Codex with its task in the title')
+    issue = hub.call(f'issues/{CODEX}')
+    if issue['user']['login'] != MAINTAINER or issue['state'] != 'open' or blocked(issue):
+        raise Refused(f'The list #{CODEX} is not open')
+    if not approved(issue, hub.comments(CODEX)):
+        raise Refused(f'The maintainer has not approved #{CODEX} as it is now: '
+                      f'approve {digest(issue)}')
+    body = (issue['body'] or '').replace('\r', '').split(FOOTER.strip())[0]
+    found = [p.strip() for p in re.split(r'^### ', body, flags=re.M)[1:]
+             if p.startswith(key[1] + ' ')]
+    if len(found) != 1:
+        raise Refused(f'{key[1]} is not one task of #{CODEX}')
+    return found[0]
+
+
+def codex(hub):
+    """The pull requests of Codex that are ready for a review."""
+    found = []
+    for pull in hub.pulls():
+        if pull['user']['login'] != MAINTAINER or not pull['head']['ref'].startswith('codex/'):
+            continue
+        entry = dict(pull=pull['number'], title=pull['title'], sha=pull['head']['sha'])
+        if pull['draft']:
+            entry['not_ready'] = 'It is a draft'
+        elif blocked(pull):
+            entry['not_ready'] = f'It has the label {BLOCKED}'
+        else:
+            try:
+                entry.update(spec=codex_task(hub, pull), verified=hub.verified(entry['sha']))
+            except Refused as why:
+                entry['not_ready'] = str(why)
+        found.append(entry)
+    return dict(codex=found)
+
+
+def merge_codex(hub, number, reviewed):
+    pull = hub.call(f'pulls/{number}')
+    codex_task(hub, pull)
+    if blocked(pull):
+        raise Refused(f'It has the label {BLOCKED}')
+    if reviewed != pull['head']['sha']:
+        raise Refused('What was reviewed is not what is there now')
+    return dict(merged=number, commit=land(hub, pull))
+
+
 def merge(hub, number):
     pull = hub.call(f'pulls/{number}')
     key = re.match(r'LUM-\d+(?![\w-])', pull['title'])
@@ -279,11 +330,18 @@ def merge(hub, number):
     _, _, issue = approved_task(hub, key[0])
     if not issue or issue['state'] != 'open' or blocked(issue) or issue['assignees']:
         raise Refused(f'The issue of {key[0]} is not open for the coordinator')
-    head = pull['head']
+    commit = land(hub, pull)
+    hub.call(f'issues/{issue["number"]}', 'PATCH', dict(state='closed', state_reason='completed'))
+    return dict(merged=number, commit=commit)
+
+
+def land(hub, pull):
+    """Merge if the branch, the files and the checks are right."""
+    number, head = pull['number'], pull['head']
     if (pull['state'] != 'open' or pull['draft'] or pull['base']['ref'] != 'main'
             or pull['user']['login'] != MAINTAINER
             or not head['repo'] or head['repo']['full_name'] != REPO):
-        raise Refused('Not an open pull request of the coordinator to main')
+        raise Refused('Not an open pull request of this repository to main')
     files = hub.pages(f'pulls/{number}/files')
     if len(files) != pull['changed_files']:
         raise Refused('GitHub did not list every file')
@@ -301,8 +359,7 @@ def merge(hub, number):
     done = hub.call(f'pulls/{number}/merge', 'PUT', dict(merge_method='squash', sha=head['sha']))
     if not done['merged']:
         raise Refused(done['message'])
-    hub.call(f'issues/{issue["number"]}', 'PATCH', dict(state='closed', state_reason='completed'))
-    return dict(merged=number, commit=done['sha'])
+    return done['sha']
 
 
 def block(hub, number, question):
@@ -331,6 +388,10 @@ def main():
     p.add_argument('key')
     p = sub.add_parser('merge', help='merge a pull request if every rule is met')
     p.add_argument('pull', type=int)
+    sub.add_parser('codex', help='the pull requests of Codex, reads only')
+    p = sub.add_parser('merge-codex', help='merge a reviewed pull request of Codex')
+    p.add_argument('pull', type=int)
+    p.add_argument('reviewed', help='the full commit that was reviewed')
     p = sub.add_parser('block', help='ask the maintainer and leave the issue until then')
     p.add_argument('issue', type=int)
     p.add_argument('question')
@@ -347,6 +408,10 @@ def main():
             result = open_task(hub, args.key)
         elif args.action == 'merge':
             result = merge(hub, args.pull)
+        elif args.action == 'codex':
+            result = codex(hub)
+        elif args.action == 'merge-codex':
+            result = merge_codex(hub, args.pull, args.reviewed)
         elif args.action == 'block':
             result = block(hub, args.issue, args.question)
         else:
