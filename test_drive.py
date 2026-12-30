@@ -284,7 +284,7 @@ class CriticTest(unittest.TestCase):
         for args, why in (((13, 'b' * 40, 'pass', 'x'), 'not what is there'),
                           ((13, SHA, 'pass', ' \n'), 'Say what')):
             self.refused(why, drive.verdict, *args)
-        for rounds, then in ((1, 'fix'), (2, 'fix'), (3, 'block')):
+        for rounds, then in ((1, 'fix'), (2, 'fix'), (3, 'fix'), (4, 'fix'), (5, 'block')):
             what = drive.verdict(self.hub, 13, SHA, 'changes', 'It breaks.')
             self.assertEqual((what['rounds'], what['then']), (rounds, then))
             path, data = self.hub.wrote[-1][1:]

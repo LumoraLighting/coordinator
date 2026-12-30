@@ -28,7 +28,7 @@ CODEX_STEPS = ()
 PROTECTED = ('.github/', '.claude/', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md',
              'CONTRIBUTING.md', 'test.sh')
 # After so many times that the critic asked for changes, the maintainer decides.
-ROUNDS = 3
+ROUNDS = 5
 VERDICT = re.compile(r'Critic: (pass|changes) ([0-9a-f]{40}) ([0-9a-f]{12})$')
 # Whose comments count as the critic's: those of Claude, and of the maintainer in
 # person. Codex writes from the same account, and does not judge its own work.
